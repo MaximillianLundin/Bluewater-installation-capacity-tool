@@ -434,8 +434,8 @@ const CAT = {
   rotank:{c:'Storage',l:'RO Tank',s:'50% usable volume',isRT:true},
   watertank:{c:'Storage',l:'Water Tank w float switch',s:'Float switch: on at 20%, off at 95%',isWT:true},
 
-  cafestation:{c:'Bluewater Products',l:'Cafe Station',s:'10L mineral tank, fills to 8L, refills from 1L'},
-  cafestationdev:{c:'Bluewater Products',l:'Cafe Station Dev',s:'Refills from 1L, choose the fill-up level when you add it',isCSD:true},
+  cafestation:{c:'Bluewater Products',l:'Cafe Station',s:'10L mineral tank, fills to 8L, refills from 2L'},
+  cafestationdev:{c:'Bluewater Products',l:'Cafe Station Dev',s:'Refills at 25% of the drawable volume you enter when you add it',isCSD:true},
   mineraliser:{c:'Bluewater Products',l:'Mineraliser',s:'Dosing pump, max 1 bar'},
   // Brand signal only: no flow rate, not equipment, so the simulation never sees it
   bwo:{c:'Bluewater Products',l:'Bluewater O',s:'Install visibly on bar, on a Bluewater docking ring',fr:0},
@@ -460,8 +460,12 @@ const PART_SPECS={
 };
 
 // Cafe Station mineral tank: size L tank, float switch starts the refill at trigger
-// and stops at fill. Cafe Station Dev keeps the trigger and takes fill from the user.
-const CAFE_TANK={size:10,fill:8,trigger:1};
+// and stops at fill. Cafe Station Dev takes the drawable volume (fill) from the user
+// and starts the refill at devTriggerPct of it: a smaller volume is read as a tank with a
+// smaller footprint at the same height, so the float switch sits at the same share.
+const CAFE_TANK={size:10,fill:8,trigger:2,devTriggerPct:0.25};
+function csdTrigger(fill){return Math.round(fill*CAFE_TANK.devTriggerPct*100)/100}
+function cafeTriggerOf(n){return n.ct==='cafestationdev'?csdTrigger(n.fill||CAFE_TANK.fill):CAFE_TANK.trigger}
 
 const DRINKS=[{n:'Espresso',ml:70},{n:'Tea',ml:200},{n:'Americano',ml:150}];
 const ICE_DRINKS=[{n:'Ice Coffee',g:175},{n:'Smoothie',g:150}];
@@ -997,14 +1001,15 @@ function doWT(pid,idx){
   ensSel(p);renderFlow();cm();
 }
 
-function csdOpen(pid,idx,verb){sm(`<h3>Cafe Station Dev</h3><p style="font-size:13px;color:var(--g600);margin-bottom:12px">Float switch starts refilling at ${CAFE_TANK.trigger}L left and stops at the fill-up level.</p><div style="margin-bottom:12px"><label>Fill up to (L)</label><input type="number" id="csdv" value="${CAFE_TANK.fill}" min="${CAFE_TANK.trigger+0.5}" max="500" step="0.5" onfocus="this.select()"></div><div class="ma"><button class="bp bsm" onclick="doCSD('${pid}',${idx})">${verb}</button><button class="bs bsm" onclick="cm()">Cancel</button></div>`)}
+function csdOpen(pid,idx,verb){sm(`<h3>Cafe Station Dev</h3><p style="font-size:13px;color:var(--g600);margin-bottom:12px">Enter the drawable volume. The float switch stops the refill there and starts it again at ${CAFE_TANK.devTriggerPct*100}% of it (8L drawable refills from 2L).</p><div style="margin-bottom:12px"><label>Drawable volume, fill up to (L)</label><input type="number" id="csdv" value="${CAFE_TANK.fill}" min="0.5" max="500" step="0.5" onfocus="this.select()"></div><div class="ma"><button class="bp bsm" onclick="doCSD('${pid}',${idx})">${verb}</button><button class="bs bsm" onclick="cm()">Cancel</button></div>`)}
 function addCSD(pid,idx){csdOpen(pid,idx,'Add')}
 function insCSD(pid,idx){csdOpen(pid,idx,'Insert')}
 function doCSD(pid,idx){
   const fill=parseFloat(document.getElementById('csdv').value)||CAFE_TANK.fill;
-  if(fill<=CAFE_TANK.trigger){alert('Fill-up level must be above the '+CAFE_TANK.trigger+'L refill point.');return}
+  if(fill<=0){alert('Drawable volume must be above 0 L.');return}
+  const trig=csdTrigger(fill);
   const p=resP(pid);
-  p.splice(idx,0,{id:gid(),ct:'cafestationdev',l:'Cafe Station Dev ('+fill+'L)',s:'Fills to '+fill+'L, refills from '+CAFE_TANK.trigger+'L',fill:fill,isEq:false,isCV:false,isY:false});
+  p.splice(idx,0,{id:gid(),ct:'cafestationdev',l:'Cafe Station Dev ('+fill+'L)',s:'Fills to '+fill+'L, refills from '+trig+'L (25%)',fill:fill,isEq:false,isCV:false,isY:false});
   ensSel(p);renderFlow();cm();
 }
 
@@ -1447,9 +1452,10 @@ function runSim(){
   const rtUsable=tanks.reduce((s,t)=>s+(t.volStored!=null?t.volStored:t.vol*(1-0.5/3)),0);
 
   // Cafe Station: starts at CAFE_TANK.fill, float switch refills at CAFE_TANK.trigger
-  // back up to fill. Cafe Station Dev carries its own fill level on the node.
+  // back up to fill. Cafe Station Dev carries its own fill level on the node and
+  // refills at CAFE_TANK.devTriggerPct of it.
   const cafeVol=cafes.reduce((s,c)=>s+(c.ct==='cafestationdev'?(c.fill||CAFE_TANK.fill):CAFE_TANK.fill),0);
-  const cafeTrigger=cafes.length*CAFE_TANK.trigger;
+  const cafeTrigger=cafes.reduce((s,c)=>s+cafeTriggerOf(c),0);
   let cafeLvl=cafeVol;
   let cafeRefilling=false;
 
